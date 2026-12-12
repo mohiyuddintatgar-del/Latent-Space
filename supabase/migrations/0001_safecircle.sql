@@ -803,7 +803,6 @@ SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_caller_id UUID := auth.uid();
-  v_result JSON;
   v_alerts JSON;
   v_responders JSON;
   v_representative_lat DOUBLE PRECISION;
@@ -918,7 +917,7 @@ $$;
 
 GRANT EXECUTE ON FUNCTION get_incident_view TO authenticated;
 
--- Reset demo (service role only, enforced by RLS)
+-- Reset demo (service role only, enforced by function privileges)
 CREATE OR REPLACE FUNCTION reset_demo()
 RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER

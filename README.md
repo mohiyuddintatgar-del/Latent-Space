@@ -27,7 +27,7 @@ Run `pnpm check-live` against the running server on port 3000 or pass a differen
 
 ## Optional demo
 
-Only on an isolated test project, set ENABLE_DEMO=true, DEMO_ADMIN_SECRET and a unique DEMO_PASSWORD of at least 16 characters. Restart the server. With localhost port 3000 running, use the following commands.
+Only on an isolated test project, set ENABLE_DEMO=true, DEMO_ADMIN_SECRET and a unique DEMO_PASSWORD of at least 16 characters. Restart the server. Start the local server on port 3000 or set PORT to the port used by your server. Then use the following commands.
 
 - `pnpm demo-setup` calls POST /api/demo-setup to seed six accounts and their contacts. It leaves existing passwords unchanged and refuses to adopt unmarked accounts, including legacy demo users.
 - `pnpm verify` signs in as demo users and creates then resolves a simulated alert. It leaves history in the test project.
@@ -47,15 +47,13 @@ Call these with an authenticated Supabase client.
 
 - **`set_responder_status(p_alert_id, p_status)`**: Responder changes status to `acknowledged`, `en_route`, or `resolved`. Order enforced. Acknowledging cancels pending escalation.
 
-- **`advance_responder_position(p_alert_id)`**: Simulates responder movement toward user at 5 m/s.
+- **`advance_responder_position(p_alert_id)`**: Simulates responder movement at 5 m/s while location sharing is active.
 
 - **`stop_sharing(p_alert_id)`**: Owner stops sharing location. Alert stays open but responders lose coordinate access.
 
 - **`resolve_alert(p_alert_id)`**: Owner resolves their alert. When all alerts in an incident are resolved, the incident closes.
 
 - **`get_incident_view(p_incident_id)`**: Returns incident data, but only alerts and positions the caller is authorized to see. Privacy-respecting aggregate view with representative location, responder ETAs, and distances.
-
-- **advance_responder_position(p_alert_id)** moves a simulated responder only while sharing is active.
 
 ## Scheduling and privacy
 
