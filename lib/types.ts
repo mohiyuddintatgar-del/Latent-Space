@@ -209,7 +209,7 @@ export type Database = {
       settings: {
         Relationships: [];
         Row: Settings;
-        Insert: Omit<Settings, 'id' | 'created_at' | 'updated_at'>;
+        Insert: Pick<Settings, 'user_id' | 'escalation_window_seconds'>;
         Update: Partial<Omit<Settings, 'id' | 'created_at' | 'updated_at'>>;
       };
       event_log: {

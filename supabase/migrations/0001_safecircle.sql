@@ -7,6 +7,14 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
+-- Match hosted Supabase while keeping the in-memory test database portable.
+DO $install$
+BEGIN
+  IF EXISTS (SELECT FROM pg_available_extensions WHERE name = 'pg_cron') THEN
+    CREATE EXTENSION IF NOT EXISTS pg_cron;
+  END IF;
+END $install$;
+
 -- ============================================================================
 -- TABLES
 -- ============================================================================
@@ -396,7 +404,7 @@ $$;
 -- Grant execute to authenticated users
 GRANT EXECUTE ON FUNCTION create_alert TO authenticated;
 
--- Process escalations (called by pg_cron and backup client calls)
+-- Process escalations (called by pg_cron or a trusted scheduler)
 CREATE OR REPLACE FUNCTION process_escalations()
 RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER
@@ -1128,9 +1136,9 @@ BEGIN
     RAISE NOTICE 'pg_cron job scheduled successfully';
   EXCEPTION
     WHEN undefined_table OR undefined_function THEN
-      RAISE NOTICE 'pg_cron not available. Escalations will rely on client-side calls or external cron.';
+      RAISE NOTICE 'pg_cron not available. Configure an external scheduler.';
     WHEN OTHERS THEN
-      RAISE NOTICE 'pg_cron schedule failed: %. Escalations will rely on client-side calls or external cron.', SQLERRM;
+      RAISE NOTICE 'pg_cron schedule failed: %. Configure an external scheduler.', SQLERRM;
   END;
 END $$;
 

@@ -1,6 +1,6 @@
 # SafeCircle backend
 
-SafeCircle coordinates **simulated** SOS alerts and trusted responders. It has no UI and never contacts emergency services. A notification is a database record. External push delivery is outside this project.
+SafeCircle coordinates **simulated** SOS alerts and trusted responders. The Next.js UI uses Supabase Auth, database queries and Realtime. It never contacts emergency services. A notification is a database record. External push delivery is outside this project.
 
 ## Local checks
 
@@ -17,11 +17,13 @@ The database tests use an in-memory PostgreSQL instance (PGlite) with mock Supab
 
 ## Supabase setup
 
-1. Use a dedicated simulation project. Enable pg_cron before installing if you want automatic escalation.
+1. Use a dedicated simulation project. The migration enables pg_cron when available and schedules escalation every five seconds.
 2. Run [the complete migration](supabase/migrations/0001_safecircle.sql) in the Supabase SQL Editor as the database owner. For an existing installation, back up and reapply the full file manually. A migration runner may skip a previously recorded version. The script replaces SafeCircle function permissions and policies. It provisions a user profile on new Auth signups. Existing users need matching profiles.
-3. Copy .env.example to .env.local. Set the project URL, public anon key and server service key. Generate separate random strings for CRON_SECRET and, if needed, DEMO_ADMIN_SECRET (at least 32 characters each). Keep all private values on the server and out of Git.
-4. Run `pnpm check-env`, then `pnpm dev`. GET /api/health should return 200. Check pg_cron_scheduled separately. It describes the schedule, not the outcome of past runs.
+3. Copy .env to .env.local. Only the public URL and publishable key belong in the tracked .env. Set private keys in .env.local and in your hosting environment. Set the project URL, public anon key and server service key. Generate separate random strings for CRON_SECRET and, if needed, DEMO_ADMIN_SECRET (at least 32 characters each). Keep all private values on the server and out of Git.
+4. Run `pnpm check-env`, then `pnpm dev`. Visit /login to sign in with an existing Supabase email and password. GET /api/health should return 200. Check pg_cron_scheduled separately. It describes the schedule, not the outcome of past runs.
 5. Without pg_cron, schedule POST /api/escalations/process every five seconds from a trusted scheduler using an Authorization bearer token equal to CRON_SECRET. There is no browser fallback.
+
+Run `pnpm check-live` against the running server on port 3000 or pass a different base URL, for example `pnpm check-live http://127.0.0.1:3218`. This checks the database health response, login page and rejection of unauthenticated escalation requests. It reports whether the database scheduler is configured. To verify actual runs, check the latest status for `process-escalations` in Supabase Cron.
 
 ## Optional demo
 
