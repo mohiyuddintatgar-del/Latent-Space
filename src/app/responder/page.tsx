@@ -1,477 +1,189 @@
+// Responder Console Page (/responder)
 'use client';
 
-import Link from 'next/link';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
-  AlertTriangle,
-  Battery,
-  CheckCircle2,
-  Clock,
-  EyeOff,
-  MapPin,
-  Navigation,
-  Radio,
-  ShieldCheck,
-  Sparkles,
-  Users,
-} from 'lucide-react';
-import { AppShell } from '@/components/app-shell';
-import {
-  LiveMap,
-  MapMarkerPoint,
-  MapTrail,
-} from '@/components/map/live-map';
-import { useSafeCircle } from '@/components/safecircle-provider';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import {
-  AlertStatusBadge,
-  ResponderStatusBadge,
-} from '@/components/ui/status-pill';
-import { getAuthorizedResponderIncidents } from '@/lib/demo-store';
-import { BASE_CENTER, formatDistance, formatTimeAgo } from '@/lib/geo';
+  getCurrentProfile,
+  getResponderNotifications,
+  setResponderStatus,
+  advanceResponderPosition,
+  getIncidentView,
+  signOutPersona,
+} from '@/lib/api';
+import { LiveMap } from '@/components/live-map';
+import { ResponderStepper } from '@/components/responder-stepper';
+import { SimulationBadge } from '@/components/simulation-badge';
+import { Toast } from '@/components/toast';
+import { EmptyState } from '@/components/empty-state';
+import { Shield, Bell, Navigation, CheckCircle2, LogOut } from 'lucide-react';
+import type { Profile, NotificationRecord, IncidentView } from '@/lib/types';
 
-export default function ResponderDashboardPage() {
-  const {
-    hydrated,
-    db,
-    currentUser,
-    nowMs,
-    setResponderProgress,
-    clearIncidentNewBadge,
-  } = useSafeCircle();
+export default function ResponderPage() {
+  const router = useRouter();
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
+  const [incidentView, setIncidentView] = useState<IncidentView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<string | null>(null);
 
-  if (!hydrated) {
+  useEffect(() => {
+    async function init() {
+      const user = await getCurrentProfile();
+      if (!user) {
+        router.push('/login');
+        return;
+      }
+      if (user.role !== 'responder') {
+        router.push('/app');
+        return;
+      }
+      setProfile(user);
+
+      const { data: notifs } = await getResponderNotifications(user.id);
+      if (notifs && notifs.length > 0) {
+        setNotifications(notifs);
+        setSelectedIncidentId(notifs[0].incident_id);
+        const { data: view } = await getIncidentView(notifs[0].incident_id);
+        if (view) setIncidentView(view);
+      }
+      setLoading(false);
+    }
+    init();
+  }, [router]);
+
+  const handleUpdateStatus = async (alertId: string, status: 'acknowledged' | 'en_route' | 'resolved') => {
+    const { data, error } = await setResponderStatus(alertId, status);
+    if (error) {
+      setToast(error);
+      return;
+    }
+    setToast(`Status updated to ${status}`);
+    if (selectedIncidentId) {
+      const { data: view } = await getIncidentView(selectedIncidentId);
+      if (view) setIncidentView(view);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutPersona();
+    router.push('/login');
+  };
+
+  if (loading || !profile) {
     return (
-      <AppShell>
-        <div className="py-12 text-center text-sm font-bold text-[#0B1F33]/70">
-          Loading responder dashboard…
-        </div>
-      </AppShell>
+      <div className="min-h-screen bg-[#0B1020] text-white flex items-center justify-center">
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-500" />
+      </div>
     );
   }
 
-  if (!currentUser || currentUser.role !== 'responder') {
-    return (
-      <AppShell>
-        <Card>
-          <CardHeader>
-            <CardTitle>Responder Dashboard</CardTitle>
-            <CardDescription>
-              Sign in as a Responder (Priya, Kiran, or Meera) to view assigned
-              incidents and respond to SOS alerts.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2.5">
-            <Link href="/login" className="block">
-              <Button className="w-full" size="lg">
-                Sign in as a Responder
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </AppShell>
-    );
-  }
-
-  const incidentCards = getAuthorizedResponderIncidents(db, currentUser.id);
-  const openCards = incidentCards.filter((c) => c.incident.status === 'open');
-  const closedCards = incidentCards.filter(
-    (c) => c.incident.status === 'closed'
-  );
+  const activeNotif = notifications.find(n => n.incident_id === selectedIncidentId);
 
   return (
-    <AppShell>
-      <div className="space-y-4">
-        <div className="rounded-2xl border border-[#0B1F33]/15 bg-white p-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h1 className="text-xl font-bold text-[#0B1F33] flex items-center gap-2">
-                <Radio className="h-5 w-5 text-[#D7263D]" aria-hidden="true" />
-                <span>Responder Console</span>
-              </h1>
-              <p className="text-xs text-[#0B1F33]/75 mt-0.5">
-                Signed in as <strong>{currentUser.name}</strong> · Showing
-                only alerts where you are an authorized recipient.
-              </p>
+    <main className="min-h-screen bg-[#0B1020] text-slate-100 p-6 max-w-md mx-auto flex flex-col justify-between">
+      {toast && <Toast message={toast} type="info" onClose={() => setToast(null)} />}
+
+      <div>
+        {/* Header */}
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-500/20 text-indigo-400 font-bold flex items-center justify-center">
+              {profile.name[0]}
             </div>
-            <Badge variant={openCards.length > 0 ? 'danger' : 'safe'}>
-              {openCards.length} Open
-            </Badge>
+            <div>
+              <h2 className="font-extrabold text-white text-base">Responder: {profile.name}</h2>
+              <p className="text-xs text-slate-400">Trusted Responder Console</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <SimulationBadge />
+            <button onClick={handleSignOut} className="p-2 rounded-xl bg-[#141B30] border border-white/10 text-slate-300">
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
-        {incidentCards.length === 0 ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <ShieldCheck
-                  className="h-6 w-6 text-[#15803D]"
-                  aria-hidden="true"
-                />
-                <span>All Clear — No Assigned Alerts</span>
-              </CardTitle>
-              <CardDescription>
-                You will see an incident card here immediately when a trusted
-                circle member triggers SOS (or after escalation if you are a
-                secondary contact).
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Link href="/demo-setup">
-                <Button variant="outline" className="w-full">
-                  Open Demo Setup &amp; Multi-Tab Guide
-                </Button>
-              </Link>
-            </CardContent>
-          </Card>
-        ) : null}
-
-        {/* Open Incidents */}
-        {openCards.map((card) => {
-          const markers: MapMarkerPoint[] = [];
-          const trails: MapTrail[] = [];
-
-          for (const m of card.members) {
-            if (m.latestLocation) {
-              markers.push({
-                id: m.alert.id,
-                lat: m.latestLocation.lat,
-                lng: m.latestLocation.lng,
-                label: m.userProfile.name,
-                sublabel: `Battery ${m.latestLocation.battery_pct}%`,
-                kind: 'user',
-              });
-              if (m.trail.length >= 2) {
-                trails.push({
-                  id: m.alert.id,
-                  points: m.trail.map((pt) => [pt.lat, pt.lng]),
-                  color: '#D7263D',
-                });
-              }
-            }
-            if (
-              m.myStatus?.status === 'en_route' &&
-              m.myStatus.current_lat !== null &&
-              m.myStatus.current_lng !== null
-            ) {
-              markers.push({
-                id: `${currentUser.id}-${m.alert.id}`,
-                lat: m.myStatus.current_lat,
-                lng: m.myStatus.current_lng,
-                label: `${currentUser.name} (You)`,
-                sublabel: `En Route to ${m.userProfile.name}`,
-                kind: 'responder',
-              });
-            }
-          }
-
-          if (card.representativeLocation && card.members.length > 1) {
-            markers.push({
-              id: `rep-${card.incident.id}`,
-              lat: card.representativeLocation.lat,
-              lng: card.representativeLocation.lng,
-              label: 'Group Mean',
-              sublabel: 'Representative location of visible members',
-              kind: 'representative',
-            });
-          }
-
-          const mapCenter: [number, number] = card.representativeLocation
-            ? [
-                card.representativeLocation.lat,
-                card.representativeLocation.lng,
-              ]
-            : [BASE_CENTER.lat, BASE_CENTER.lng];
-
-          return (
-            <Card
-              key={card.incident.id}
-              className="border-2 border-[#D7263D]/35"
-            >
-              <CardHeader className="pb-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Badge variant="danger">
-                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Open Incident</span>
-                    </Badge>
-                    <Badge variant="neutral">
-                      <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>
-                        {card.members.length}{' '}
-                        {card.members.length === 1 ? 'person' : 'people'}
-                      </span>
-                    </Badge>
-                  </div>
-
-                  {card.notification?.has_new_person ? (
-                    <button
-                      type="button"
-                      onClick={() => clearIncidentNewBadge(card.incident.id)}
-                      className="inline-flex items-center gap-1 rounded-full border border-[#D97706]/40 bg-[#D97706]/15 px-2.5 py-1 text-xs font-bold text-[#92400E] cursor-pointer"
-                      title="Tap to dismiss new person badge"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>New person · Tap to dismiss</span>
-                    </button>
-                  ) : null}
-                </div>
-                <CardDescription className="pt-1">
-                  Opened {formatTimeAgo(card.incident.created_at, nowMs)}
-                </CardDescription>
-              </CardHeader>
-
-              <CardContent className="space-y-4">
-                {/* Incident Map (only authorized sharing coordinates) */}
-                {card.representativeLocation ? (
-                  <div className="space-y-1.5">
-                    <LiveMap
-                      center={mapCenter}
-                      markers={markers}
-                      trails={trails}
-                      heightClassName="h-60"
-                    />
-                    <div className="flex items-center justify-between text-xs text-[#0B1F33]/75">
-                      <span className="flex items-center gap-1 font-bold">
-                        <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>
-                          Representative: {card.representativeLocation.lat.toFixed(4)},{' '}
-                          {card.representativeLocation.lng.toFixed(4)}
-                        </span>
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex h-36 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#0B1F33]/25 bg-[#F7F7F4] p-3 text-center">
-                    <EyeOff
-                      className="h-6 w-6 text-[#0B1F33]/65 mb-1.5"
-                      aria-hidden="true"
-                    />
-                    <p className="text-sm font-bold text-[#0B1F33]">
-                      Coordinates hidden
-                    </p>
-                    <p className="text-xs text-[#0B1F33]/70">
-                      No active member in this incident is currently sharing
-                      location.
-                    </p>
-                  </div>
-                )}
-
-                {/* Per-Alert Separate Status Controls */}
-                <div className="space-y-3">
-                  {card.members.map((m) => {
-                    const currentProgress = m.myStatus?.status ?? 'pending';
-                    const lastLoc = m.latestLocation;
-                    const lastSec = lastLoc
-                      ? Math.max(
-                          0,
-                          Math.floor(
-                            (nowMs - new Date(lastLoc.recorded_at).getTime()) /
-                              1000
-                          )
-                        )
-                      : null;
-                    const isStale = lastSec !== null && lastSec > 15;
-
-                    return (
-                      <div
-                        key={m.alert.id}
-                        className="rounded-xl border border-[#0B1F33]/18 bg-[#FAF9F6] p-3 space-y-2.5"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-base font-bold text-[#0B1F33]">
-                                {m.userProfile.name}
-                              </span>
-                              <Badge
-                                variant={
-                                  m.recipient.via_escalation
-                                    ? 'amber'
-                                    : 'neutral'
-                                }
-                              >
-                                {m.recipient.via_escalation
-                                  ? 'Escalated (2°)'
-                                  : 'Primary (1°)'}
-                              </Badge>
-                            </div>
-                            <p className="text-xs text-[#0B1F33]/70 mt-0.5">
-                              SOS {formatTimeAgo(m.alert.triggered_at, nowMs)}
-                            </p>
-                          </div>
-
-                          <div className="flex flex-col items-end gap-1">
-                            <AlertStatusBadge
-                              status={m.alert.status}
-                              isSharing={m.alert.is_sharing_location}
-                            />
-                            <ResponderStatusBadge status={currentProgress} />
-                          </div>
-                        </div>
-
-                        {/* Telemetry & Distance/ETA */}
-                        {lastLoc ? (
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-[#0B1F33]/80">
-                            <span className="flex items-center gap-1">
-                              <Battery
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                              <span>{lastLoc.battery_pct}%</span>
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Clock
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                              <span
-                                className={isStale ? 'text-[#92400E]' : ''}
-                              >
-                                {lastSec} s ago
-                                {isStale ? ' (Stale)' : ''}
-                              </span>
-                            </span>
-                            {m.distanceMeters !== null && m.etaText ? (
-                              <span className="flex items-center gap-1">
-                                <Navigation
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  {formatDistance(m.distanceMeters)} · Est. ETA{' '}
-                                  {m.etaText} (5 m/s)
-                                </span>
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-[#92400E]">
-                            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>
-                              {m.alert.status === 'resolved'
-                                ? 'Alert resolved — coordinates removed'
-                                : 'Location hidden by user'}
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Separate Responder Controls for this specific alert */}
-                        {m.alert.status === 'active' ? (
-                          <div className="grid grid-cols-3 gap-2 pt-1">
-                            <Button
-                              size="sm"
-                              variant={
-                                currentProgress === 'acknowledged'
-                                  ? 'default'
-                                  : 'outline'
-                              }
-                              onClick={() =>
-                                setResponderProgress(m.alert.id, 'acknowledged')
-                              }
-                              className="px-2 text-xs"
-                            >
-                              <CheckCircle2
-                                className="h-3.5 w-3.5 shrink-0"
-                                aria-hidden="true"
-                              />
-                              <span>Ack</span>
-                            </Button>
-
-                            <Button
-                              size="sm"
-                              variant={
-                                currentProgress === 'en_route'
-                                  ? 'amber'
-                                  : 'outline'
-                              }
-                              onClick={() =>
-                                setResponderProgress(m.alert.id, 'en_route')
-                              }
-                              className="px-2 text-xs"
-                            >
-                              <Navigation
-                                className="h-3.5 w-3.5 shrink-0"
-                                aria-hidden="true"
-                              />
-                              <span>En Route</span>
-                            </Button>
-
-                            <Button
-                              size="sm"
-                              variant={
-                                currentProgress === 'resolved'
-                                  ? 'safe'
-                                  : 'outline'
-                              }
-                              onClick={() =>
-                                setResponderProgress(m.alert.id, 'resolved')
-                              }
-                              className="px-2 text-xs"
-                            >
-                              <ShieldCheck
-                                className="h-3.5 w-3.5 shrink-0"
-                                aria-hidden="true"
-                              />
-                              <span>Resolved</span>
-                            </Button>
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-
-        {/* Closed / Resolved Incidents */}
-        {closedCards.length > 0 ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <ShieldCheck
-                  className="h-5 w-5 text-[#15803D]"
-                  aria-hidden="true"
-                />
-                <span>Resolved Incidents ({closedCards.length})</span>
-              </CardTitle>
-              <CardDescription>
-                Coordinates are no longer accessible once resolved.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {closedCards.map((card) => (
-                <div
-                  key={card.incident.id}
-                  className="flex items-center justify-between rounded-xl border border-[#0B1F33]/12 bg-[#FAF9F6] px-3 py-2.5 text-sm"
+        {notifications.length === 0 ? (
+          <EmptyState title="All Clear" description="No active emergency alerts requiring your response." />
+        ) : (
+          <div className="space-y-4">
+            {/* Incident selector */}
+            <div className="flex gap-2 overflow-x-auto pb-2">
+              {notifications.map((n) => (
+                <button
+                  key={n.id}
+                  onClick={() => {
+                    setSelectedIncidentId(n.incident_id);
+                    getIncidentView(n.incident_id).then(res => res.data && setIncidentView(res.data));
+                  }}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold border whitespace-nowrap transition-all ${
+                    selectedIncidentId === n.incident_id
+                      ? 'bg-indigo-600 text-white border-indigo-500 shadow-[0_0_15px_rgba(99,102,241,0.4)]'
+                      : 'bg-[#141B30] text-slate-400 border-white/10'
+                  }`}
                 >
-                  <div>
-                    <div className="font-bold">
-                      {card.members.map((m) => m.userProfile.name).join(', ')}
-                    </div>
-                    <div className="text-xs text-[#0B1F33]/70">
-                      Closed{' '}
-                      {card.incident.closed_at
-                        ? formatTimeAgo(card.incident.closed_at, nowMs)
-                        : 'recently'}
-                    </div>
-                  </div>
-                  <Badge variant="safe">Closed</Badge>
-                </div>
+                  Alert from {n.alerts?.profiles?.name || 'User'} ({n.new_person_count} new)
+                </button>
               ))}
-            </CardContent>
-          </Card>
-        ) : null}
+            </div>
+
+            {/* Live Map */}
+            {activeNotif && (
+              <div className="h-64 mb-4">
+                <LiveMap
+                  userLat={15.3647}
+                  userLng={75.1240}
+                  responders={incidentView?.responders || []}
+                  sharing={activeNotif.alerts?.sharing}
+                />
+              </div>
+            )}
+
+            {/* Victim Info Card */}
+            {activeNotif?.alerts && (
+              <div className="p-4 rounded-2xl bg-[#141B30] border border-white/10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="font-bold text-white text-base">{activeNotif.alerts.profiles?.name}</h3>
+                    <p className="text-xs text-slate-400">Triggered at {new Date(activeNotif.alerts.triggered_at).toLocaleTimeString()}</p>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-rose-400 bg-rose-500/10 px-2.5 py-1 rounded-full border border-rose-500/20">
+                    Battery: {activeNotif.alerts.profiles?.battery_pct || 90}%
+                  </span>
+                </div>
+
+                {/* State Machine Action Buttons */}
+                <div className="pt-2 border-t border-white/10 space-y-2">
+                  <button
+                    onClick={() => handleUpdateStatus(activeNotif.alert_id, 'acknowledged')}
+                    className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg flex items-center justify-center gap-2"
+                  >
+                    Acknowledge Alert
+                  </button>
+                  <button
+                    onClick={() => handleUpdateStatus(activeNotif.alert_id, 'en_route')}
+                    className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg flex items-center justify-center gap-2"
+                  >
+                    <Navigation className="w-4 h-4" /> I'm On My Way (En Route)
+                  </button>
+                  <button
+                    onClick={() => handleUpdateStatus(activeNotif.alert_id, 'resolved')}
+                    className="w-full py-3 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-sm"
+                  >
+                    Mark Resolved
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
-    </AppShell>
+
+      <div className="mt-8 pt-4 border-t border-white/10 text-center text-xs text-slate-500">
+        SafeCircle Responder Console · All emergencies are simulated.
+      </div>
+    </main>
   );
 }

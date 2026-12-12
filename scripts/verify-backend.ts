@@ -227,7 +227,7 @@ async function runTests() {
         .eq('id', raviAlert.alert_id)
         .single();
 
-      if (raviAlertCheck.escalated_at === null) {
+      if (raviAlertCheck?.escalated_at === null) {
         pass('Acknowledgment prevented escalation');
       } else {
         fail('Acknowledgment test', 'Alert was escalated despite acknowledgment');

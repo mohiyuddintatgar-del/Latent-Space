@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from 'next';
 import '@fontsource/atkinson-hyperlegible/400.css';
 import '@fontsource/atkinson-hyperlegible/700.css';
 import './globals.css';
-import { SafeCircleProvider } from '@/components/safecircle-provider';
 import { PwaRegistrar } from '@/components/pwa-registrar';
 
 export const metadata: Metadata = {
@@ -25,14 +24,14 @@ export const viewport: Viewport = {
 
 export default function RootLayout({
   children,
-}: Readonly<{
+}: {
   children: React.ReactNode;
-}>) {
+}) {
   return (
-    <html lang="en" className="h-full antialiased">
-      <body className="min-h-full bg-[#F7F7F4] text-[#0B1F33]">
+    <html lang="en" className="h-full antialiased dark">
+      <body className="min-h-full bg-[#0B1020] text-slate-100">
         <PwaRegistrar />
-        <SafeCircleProvider>{children}</SafeCircleProvider>
+        {children}
       </body>
     </html>
   );

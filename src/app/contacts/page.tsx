@@ -1,265 +1,148 @@
+// Contacts Management Page (/contacts)
 'use client';
 
-import { useState } from 'react';
-import Link from 'next/link';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
-  ArrowLeftRight,
-  Plus,
-  Shield,
-  Trash2,
-  UserCheck,
-  Users,
-} from 'lucide-react';
-import { AppShell } from '@/components/app-shell';
-import { useSafeCircle } from '@/components/safecircle-provider';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { ContactTier } from '@/lib/types';
+  getCurrentProfile,
+  getTrustedContacts,
+  getAllResponders,
+  addTrustedContact,
+  removeTrustedContact,
+} from '@/lib/api';
+import { Toast } from '@/components/toast';
+import { StatusPill } from '@/components/status-pill';
+import { BottomSheet } from '@/components/bottom-sheet';
+import { Users, Plus, Trash2, ArrowLeft, Shield } from 'lucide-react';
+import type { Profile } from '@/lib/types';
 
 export default function ContactsPage() {
-  const { hydrated, db, currentUser, saveContact, deleteContact } =
-    useSafeCircle();
-  const [selectedResponderId, setSelectedResponderId] = useState<string>('');
-  const [selectedTier, setSelectedTier] = useState<ContactTier>('primary');
+  const router = useRouter();
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [contacts, setContacts] = useState<any[]>([]);
+  const [allResponders, setAllResponders] = useState<Profile[]>([]);
+  const [showAdd, setShowAdd] = useState(false);
+  const [selectedResponderId, setSelectedResponderId] = useState('');
+  const [tier, setTier] = useState<'primary' | 'secondary'>('primary');
+  const [toast, setToast] = useState<string | null>(null);
 
-  if (!hydrated) {
-    return (
-      <AppShell>
-        <div className="py-12 text-center text-sm font-bold text-[#0B1F33]/70">
-          Loading contacts…
-        </div>
-      </AppShell>
-    );
-  }
+  useEffect(() => {
+    async function load() {
+      const user = await getCurrentProfile();
+      if (!user) {
+        router.push('/login');
+        return;
+      }
+      setProfile(user);
 
-  if (!currentUser || currentUser.role !== 'user') {
-    return (
-      <AppShell>
-        <Card>
-          <CardHeader>
-            <CardTitle>Trusted Contacts</CardTitle>
-            <CardDescription>
-              Sign in as a User (Asha, Ravi, or Neha) to manage primary and
-              secondary trusted contacts.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Link href="/login">
-              <Button className="w-full">Go to Sign In</Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </AppShell>
-    );
-  }
+      const { data: cData } = await getTrustedContacts(user.id);
+      if (cData) setContacts(cData);
 
-  const allResponders = db.profiles.filter((p) => p.role === 'responder');
-  const myLinks = db.trusted_contacts.filter(
-    (tc) => tc.user_id === currentUser.id
-  );
-  const linkedIds = new Set(myLinks.map((tc) => tc.contact_id));
-  const availableResponders = allResponders.filter((r) => !linkedIds.has(r.id));
+      const { data: rData } = await getAllResponders();
+      if (rData) setAllResponders(rData);
+    }
+    load();
+  }, [router]);
 
-  const effectiveSelectedId =
-    selectedResponderId && availableResponders.some((r) => r.id === selectedResponderId)
-      ? selectedResponderId
-      : availableResponders[0]?.id ?? '';
-
-  const primaryLinks = myLinks.filter((tc) => tc.tier === 'primary');
-  const secondaryLinks = myLinks.filter((tc) => tc.tier === 'secondary');
-
-  const handleAdd = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!effectiveSelectedId) return;
-    saveContact(effectiveSelectedId, selectedTier);
-    setSelectedResponderId('');
+  const handleAdd = async () => {
+    if (!profile || !selectedResponderId) return;
+    const { error } = await addTrustedContact(profile.id, selectedResponderId, tier);
+    if (error) {
+      setToast(error);
+      return;
+    }
+    setToast('Trusted contact added successfully');
+    setShowAdd(false);
+    const { data: cData } = await getTrustedContacts(profile.id);
+    if (cData) setContacts(cData);
   };
 
-  const renderLinkRow = (
-    linkId: string,
-    contactId: string,
-    tier: ContactTier
-  ) => {
-    const profile = db.profiles.find((p) => p.id === contactId);
-    const nextTier: ContactTier = tier === 'primary' ? 'secondary' : 'primary';
-
-    return (
-      <div
-        key={linkId}
-        className="flex flex-col gap-2.5 rounded-xl border border-[#0B1F33]/15 bg-[#FAF9F6] p-3"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-base font-bold text-[#0B1F33]">
-                {profile?.name ?? contactId}
-              </span>
-              <Badge variant={tier === 'primary' ? 'danger' : 'amber'}>
-                {tier === 'primary' ? 'Primary' : 'Secondary'}
-              </Badge>
-            </div>
-            <p className="truncate text-xs text-[#0B1F33]/70 mt-0.5">
-              {profile?.email}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="flex-1"
-            onClick={() => saveContact(contactId, nextTier)}
-          >
-            <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
-            <span>
-              Move to {nextTier === 'primary' ? 'Primary' : 'Secondary'}
-            </span>
-          </Button>
-          <Button
-            type="button"
-            variant="subtle"
-            size="icon"
-            aria-label={`Remove ${profile?.name ?? 'contact'}`}
-            onClick={() => deleteContact(linkId)}
-          >
-            <Trash2 className="h-4 w-4 text-[#B81D31]" aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-    );
+  const handleDelete = async (contactId: string) => {
+    const { success, error } = await removeTrustedContact(contactId);
+    if (!success) {
+      setToast(error || 'Failed to remove contact');
+      return;
+    }
+    setToast('Contact removed');
+    setContacts(contacts.filter(c => c.id !== contactId));
   };
 
   return (
-    <AppShell>
-      <div className="space-y-4">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Users className="h-5 w-5" aria-hidden="true" />
-              <span>Trusted Contacts</span>
-            </CardTitle>
-            <CardDescription>
-              Primary contacts receive SOS alerts immediately. Secondary
-              contacts are notified automatically only if no primary responder
-              acknowledges in time.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {availableResponders.length > 0 ? (
-              <form onSubmit={handleAdd} className="space-y-3">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="responder-select"
-                    className="text-sm font-bold text-[#0B1F33]"
-                  >
-                    Choose responder account
-                  </label>
-                  <select
-                    id="responder-select"
-                    value={effectiveSelectedId}
-                    onChange={(e) => setSelectedResponderId(e.target.value)}
-                    className="flex min-h-[48px] w-full rounded-xl border-2 border-[#0B1F33]/20 bg-white px-3 text-base font-bold text-[#0B1F33]"
-                  >
-                    {availableResponders.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name} ({r.email})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+    <main className="min-h-screen bg-[#0B1020] text-slate-100 p-6 max-w-md mx-auto flex flex-col justify-between">
+      {toast && <Toast message={toast} type="info" onClose={() => setToast(null)} />}
 
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTier('primary')}
-                    className={`min-h-[48px] rounded-xl border-2 text-sm font-bold cursor-pointer ${
-                      selectedTier === 'primary'
-                        ? 'border-[#0B1F33] bg-[#0B1F33] text-white'
-                        : 'border-[#0B1F33]/20 bg-white text-[#0B1F33]'
-                    }`}
-                  >
-                    Primary
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTier('secondary')}
-                    className={`min-h-[48px] rounded-xl border-2 text-sm font-bold cursor-pointer ${
-                      selectedTier === 'secondary'
-                        ? 'border-[#0B1F33] bg-[#0B1F33] text-white'
-                        : 'border-[#0B1F33]/20 bg-white text-[#0B1F33]'
-                    }`}
-                  >
-                    Secondary
-                  </button>
-                </div>
+      <div>
+        <div className="flex items-center justify-between mb-6">
+          <button onClick={() => router.push('/app')} className="text-slate-400 hover:text-white flex items-center gap-1 text-sm">
+            <ArrowLeft className="w-4 h-4" /> Back
+          </button>
+          <h1 className="font-extrabold text-white text-base">Manage Contacts</h1>
+          <button
+            onClick={() => setShowAdd(true)}
+            className="p-2 rounded-xl bg-blue-600 text-white hover:bg-blue-500"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
 
-                <Button type="submit" className="w-full" size="lg">
-                  <Plus className="h-5 w-5" aria-hidden="true" />
-                  <span>Add to Trusted Circle</span>
-                </Button>
-              </form>
-            ) : (
-              <div className="flex items-center gap-2 rounded-xl bg-[#F7F7F4] p-3 text-sm font-bold text-[#0B1F33]/80">
-                <UserCheck className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <span>All available responder accounts are in your circle.</span>
+        <div className="space-y-3">
+          {contacts.map((c) => (
+            <div key={c.id} className="p-4 rounded-2xl bg-[#141B30] border border-white/10 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-white text-base">{c.responder?.name}</h3>
+                <p className="text-xs text-slate-400 capitalize">{c.responder?.role}</p>
               </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Shield className="h-5 w-5 text-[#D7263D]" aria-hidden="true" />
-              <span>Primary Contacts ({primaryLinks.length})</span>
-            </CardTitle>
-            <CardDescription>
-              Alerted immediately when you trigger SOS.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2.5">
-            {primaryLinks.length === 0 ? (
-              <p className="text-sm text-[#0B1F33]/70">
-                No primary contacts yet. Add at least one responder above.
-              </p>
-            ) : (
-              primaryLinks.map((l) => renderLinkRow(l.id, l.contact_id, l.tier))
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Shield className="h-5 w-5 text-[#D97706]" aria-hidden="true" />
-              <span>Secondary Contacts ({secondaryLinks.length})</span>
-            </CardTitle>
-            <CardDescription>
-              Alerted automatically upon escalation timeout.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2.5">
-            {secondaryLinks.length === 0 ? (
-              <p className="text-sm text-[#0B1F33]/70">
-                No secondary contacts configured.
-              </p>
-            ) : (
-              secondaryLinks.map((l) =>
-                renderLinkRow(l.id, l.contact_id, l.tier)
-              )
-            )}
-          </CardContent>
-        </Card>
+              <div className="flex items-center gap-3">
+                <StatusPill status={c.tier} />
+                <button onClick={() => handleDelete(c.id)} className="text-rose-400 hover:text-rose-300 p-1">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+          {contacts.length === 0 && (
+            <p className="text-center text-slate-400 py-8 text-sm">No trusted contacts added yet.</p>
+          )}
+        </div>
       </div>
-    </AppShell>
+
+      {/* Add Contact Sheet */}
+      <BottomSheet isOpen={showAdd} onClose={() => setShowAdd(false)} title="Add Trusted Responder">
+        <div className="space-y-4 text-sm">
+          <div>
+            <label className="text-xs text-slate-400 block mb-1">Select Responder</label>
+            <select
+              value={selectedResponderId}
+              onChange={(e) => setSelectedResponderId(e.target.value)}
+              className="w-full bg-[#0B1020] border border-white/10 rounded-xl p-3 text-white"
+            >
+              <option value="">Select responder...</option>
+              {allResponders.map((r) => (
+                <option key={r.id} value={r.id}>{r.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-xs text-slate-400 block mb-1">Tier</label>
+            <select
+              value={tier}
+              onChange={(e) => setTier(e.target.value as any)}
+              className="w-full bg-[#0B1020] border border-white/10 rounded-xl p-3 text-white"
+            >
+              <option value="primary">Primary (Notified Immediately)</option>
+              <option value="secondary">Secondary (Notified on Escalation)</option>
+            </select>
+          </div>
+
+          <button
+            onClick={handleAdd}
+            className="w-full py-3 rounded-xl bg-blue-600 text-white font-bold text-sm"
+          >
+            Add Contact
+          </button>
+        </div>
+      </BottomSheet>
+    </main>
   );
 }
