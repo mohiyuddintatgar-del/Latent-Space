@@ -1,15 +1,19 @@
 {
-  "name": "vivek",
-  "version": "0.1.0",
+  "name": "safecircle",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "check-env": "tsx scripts/check-env.ts",
+    "verify": "tsx scripts/verify-backend.ts",
+    "demo-setup": "curl -X POST http://localhost:3000/api/demo-setup"
   },
   "dependencies": {
     "@fontsource/atkinson-hyperlegible": "^5.3.1",
+    "@supabase/supabase-js": "^2.39.0",
     "@types/leaflet": "^1.9.23",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -19,7 +23,8 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-leaflet": "^5.0.0",
-    "tailwind-merge": "^3.7.3"
+    "tailwind-merge": "^3.7.3",
+    "zod": "^3.22.4"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
@@ -29,6 +34,7 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.7.0",
     "typescript": "^5"
   }
 }
