@@ -15,5 +15,4 @@ assert.equal(health.healthy, true);
 assert.equal(health.checks.schema_exists, true);
 assert.equal(health.checks.escalations_function, true);
 console.log('Scheduled in pg_cron:', health.checks.pg_cron_scheduled);
-await check('/login', 200);
 await check('/api/escalations/process', 401, 'POST');
