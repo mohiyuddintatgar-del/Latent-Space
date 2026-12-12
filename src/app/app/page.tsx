@@ -1,7 +1,7 @@
 // User Home Page (/app)
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   getCurrentProfile,
@@ -12,15 +12,15 @@ import {
   updateUserSettings,
   signOutPersona,
 } from '@/lib/api';
-import { HoldToConfirm } from '@/components/hold-to-confirm';
 import { BatteryChip } from '@/components/battery-chip';
 import { SimulationBadge } from '@/components/simulation-badge';
 import { ConnectionChip } from '@/components/connection-chip';
 import { StatusPill } from '@/components/status-pill';
 import { BottomSheet } from '@/components/bottom-sheet';
+import { BottomNav } from '@/components/bottom-nav';
 import { Toast } from '@/components/toast';
-import { Shield, Users, Settings, LogOut, Plus, MapPin, Battery, Smartphone } from 'lucide-react';
-import type { Profile, TrustedContact, UserSettings as SettingsType } from '@/lib/types';
+import { Shield, Users, Settings, LogOut, Plus, MapPin, AlertCircle, X } from 'lucide-react';
+import type { Profile, UserSettings as SettingsType } from '@/lib/types';
 
 export default function UserHomePage() {
   const router = useRouter();
@@ -30,9 +30,14 @@ export default function UserHomePage() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [simLat, setSimLat] = useState(15.3647);
-  const [simLng, setSimLng] = useState(75.1240);
   const [battery, setBattery] = useState(95);
+  const [locationMode, setLocationMode] = useState<'simulated' | 'real'>('simulated');
+
+  // SOS Countdown state
+  const [countdownActive, setCountdownActive] = useState(false);
+  const [countdownRemaining, setCountdownRemaining] = useState(5);
+  const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const startTimeRef = useRef<number | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -48,7 +53,6 @@ export default function UserHomePage() {
       setProfile(user);
       setBattery(user.battery_pct || 95);
 
-      // Check active alert
       const { data: activeAlert } = await getActiveAlertForUser(user.id);
       if (activeAlert) {
         router.push('/alert');
@@ -66,14 +70,66 @@ export default function UserHomePage() {
     load();
   }, [router]);
 
-  const handleTriggerSOS = async () => {
+  // Start SOS countdown (timestamp-based)
+  const handleStartSOS = () => {
+    if (countdownActive) return;
+    setCountdownActive(true);
+    setCountdownRemaining(5);
+    startTimeRef.current = Date.now();
+
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate(100);
+    }
+
+    countdownIntervalRef.current = setInterval(() => {
+      if (!startTimeRef.current) return;
+      const elapsed = Math.floor((Date.now() - startTimeRef.current) / 1000);
+      const remaining = Math.max(0, 5 - elapsed);
+      setCountdownRemaining(remaining);
+
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate(50);
+      }
+
+      if (remaining === 0) {
+        if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+        triggerSOSCompletion();
+      }
+    }, 1000);
+  };
+
+  const handleCancelSOS = () => {
+    if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+    setCountdownActive(false);
+    setCountdownRemaining(5);
+    startTimeRef.current = null;
+    setToast('SOS cancelled. Nothing created in database.');
+  };
+
+  const triggerSOSCompletion = async () => {
     if (!profile) return;
     setLoading(true);
-    const { data, error } = await createAlert(simLat, simLng, battery);
+    let lat = 15.3647;
+    let lng = 75.1240;
+
+    if (locationMode === 'real' && typeof navigator !== 'undefined' && navigator.geolocation) {
+      try {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 5000 });
+        });
+        lat = pos.coords.latitude;
+        lng = pos.coords.longitude;
+      } catch (err) {
+        console.warn('Real GPS fallback to simulated location');
+      }
+    }
+
+    const { data, error } = await createAlert(lat, lng, battery);
     setLoading(false);
 
     if (error || !data) {
       setToast(error || 'Failed to trigger SOS');
+      setCountdownActive(false);
       return;
     }
 
@@ -87,66 +143,103 @@ export default function UserHomePage() {
 
   if (loading || !profile) {
     return (
-      <div className="min-h-screen bg-[#0B1020] text-white flex items-center justify-center">
+      <div className="min-h-screen bg-[#F7F7F4] dark:bg-[#0B1020] text-slate-100 flex items-center justify-center">
         <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-rose-500" />
       </div>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[#0B1020] text-slate-100 p-6 max-w-md mx-auto flex flex-col justify-between">
-      {toast && <Toast message={toast} type="error" onClose={() => setToast(null)} />}
+    <main className="min-h-screen bg-[#F7F7F4] dark:bg-[#0B1020] text-[#0B1F33] dark:text-slate-100 p-6 max-w-md mx-auto flex flex-col justify-between">
+      {toast && <Toast message={toast} type="info" onClose={() => setToast(null)} />}
 
       <div>
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-rose-500/20 text-rose-400 font-bold flex items-center justify-center">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/10 dark:bg-rose-500/20 text-[#D7263D] font-bold flex items-center justify-center text-lg">
               {profile.name[0]}
             </div>
             <div>
-              <h2 className="font-extrabold text-white text-base">Hello, {profile.name}</h2>
-              <p className="text-xs text-slate-400">Personal SOS Coordinator</p>
+              <h2 className="font-extrabold text-lg">Hello, {profile.name}</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Personal Emergency SOS</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <BatteryChip pct={battery} />
-            <SimulationBadge />
           </div>
         </div>
 
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-6">
           <ConnectionChip />
           <div className="flex items-center gap-2">
             <button
               onClick={() => setShowSettings(true)}
-              className="p-2 rounded-xl bg-[#141B30] border border-white/10 text-slate-300 hover:text-white"
+              aria-label="Open settings"
+              className="p-3 rounded-xl bg-white dark:bg-[#141B30] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 min-w-[48px] min-h-[48px] flex items-center justify-center shadow-sm"
             >
-              <Settings className="w-4 h-4" />
+              <Settings className="w-5 h-5" />
             </button>
             <button
               onClick={handleSignOut}
-              className="p-2 rounded-xl bg-[#141B30] border border-white/10 text-slate-300 hover:text-white"
+              aria-label="Sign out"
+              className="p-3 rounded-xl bg-white dark:bg-[#141B30] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 min-w-[48px] min-h-[48px] flex items-center justify-center shadow-sm"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Location Mode Toggle */}
+        <div className="flex items-center justify-between bg-white dark:bg-[#141B30] border border-slate-200 dark:border-white/10 rounded-2xl p-4 mb-6 shadow-sm">
+          <span className="text-sm font-bold flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-blue-500" /> Location Mode
+          </span>
+          <div className="flex bg-slate-100 dark:bg-[#0B1020] p-1 rounded-xl">
+            <button
+              onClick={() => setLocationMode('simulated')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all min-h-[36px] ${
+                locationMode === 'simulated' ? 'bg-[#2563EB] text-white shadow' : 'text-slate-500'
+              }`}
+            >
+              Simulated
+            </button>
+            <button
+              onClick={() => setLocationMode('real')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all min-h-[36px] ${
+                locationMode === 'real' ? 'bg-[#2563EB] text-white shadow' : 'text-slate-500'
+              }`}
+            >
+              Real GPS
             </button>
           </div>
         </div>
 
         {/* Huge Central SOS Button */}
-        <HoldToConfirm onTrigger={handleTriggerSOS} />
+        <div className="relative flex flex-col items-center justify-center my-8">
+          <div className="absolute w-[280px] h-[280px] rounded-full bg-rose-500/10 animate-ping pointer-events-none" />
+          <button
+            onClick={handleStartSOS}
+            aria-label="Trigger SOS Emergency"
+            className="w-[220px] h-[220px] rounded-full bg-gradient-to-tr from-[#D7263D] to-rose-600 text-white flex flex-col items-center justify-center shadow-[0_0_50px_rgba(215,38,61,0.5)] active:scale-95 transition-transform cursor-pointer focus:outline-none focus:ring-4 focus:ring-rose-500/50"
+          >
+            <AlertCircle className="w-14 h-14 mb-2 animate-bounce" />
+            <span className="text-3xl font-extrabold tracking-wider">SOS</span>
+            <span className="text-xs font-semibold uppercase tracking-widest text-rose-100 mt-1">Tap to Alert</span>
+          </button>
+        </div>
 
         {/* Trusted Circle Section */}
         <div className="mt-8">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-slate-300 flex items-center gap-2">
-              <Users className="w-4 h-4 text-blue-400" /> Your Trusted Circle
+            <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300 flex items-center gap-2">
+              <Users className="w-4 h-4 text-blue-500" /> Your Trusted Circle
             </h3>
             <button
               onClick={() => router.push('/contacts')}
-              className="text-xs text-blue-400 hover:underline flex items-center gap-1 font-semibold"
+              className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold min-h-[44px] items-center px-2"
             >
-              <Plus className="w-3.5 h-3.5" /> Manage
+              <Plus className="w-3.5 h-3.5" /> Manage Contacts
             </button>
           </div>
 
@@ -154,74 +247,65 @@ export default function UserHomePage() {
             {contacts.map((c) => (
               <div
                 key={c.id}
-                className="min-w-[140px] p-3.5 rounded-2xl bg-[#141B30] border border-white/10 flex flex-col justify-between"
+                className="min-w-[150px] p-4 rounded-2xl bg-white dark:bg-[#141B30] border border-slate-200 dark:border-white/10 flex flex-col justify-between shadow-sm"
               >
                 <div>
-                  <h4 className="font-bold text-white text-sm">{c.responder?.name || 'Responder'}</h4>
-                  <p className="text-[11px] text-slate-400 capitalize">{c.responder?.role}</p>
+                  <h4 className="font-bold text-sm mb-0.5">{c.responder?.name || 'Responder'}</h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize">{c.responder?.role}</p>
                 </div>
-                <div className="mt-3 flex items-center justify-between">
+                <div className="mt-4 flex items-center justify-between">
                   <StatusPill status={c.tier} />
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" title="Active" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Active" />
                 </div>
               </div>
             ))}
             {contacts.length === 0 && (
-              <div className="w-full p-4 text-center rounded-2xl bg-[#141B30] border border-white/10 text-xs text-slate-400">
-                No trusted contacts yet. Add responders in contacts.
+              <div className="w-full p-4 text-center rounded-2xl bg-white dark:bg-[#141B30] border border-slate-200 dark:border-white/10 text-xs text-slate-500">
+                No trusted contacts added yet. Add responders in contacts.
               </div>
             )}
           </div>
         </div>
+      </div>
 
-        {/* Simulation Panel */}
-        <div className="mt-6 p-4 rounded-2xl bg-[#141B30] border border-white/10">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-amber-400 mb-3 flex items-center gap-1.5">
-            <MapPin className="w-3.5 h-3.5" /> Simulation Controls
-          </h4>
-          <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-300">Simulated Battery</span>
-              <input
-                type="range"
-                min="5"
-                max="100"
-                value={battery}
-                onChange={(e) => setBattery(Number(e.target.value))}
-                className="w-36 accent-rose-500"
-              />
-              <span className="font-mono text-slate-200">{battery}%</span>
-            </div>
+      {/* Full-Screen SOS Countdown Modal */}
+      {countdownActive && (
+        <div className="fixed inset-0 z-50 bg-[#0B1020]/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center animate-fadeIn">
+          <div className="w-32 h-32 rounded-full bg-rose-500/20 text-[#D7263D] flex items-center justify-center text-5xl font-extrabold mb-6 animate-pulse">
+            {countdownRemaining}s
           </div>
+          <h2 className="text-2xl font-extrabold text-white mb-2">Emergency SOS Triggering</h2>
+          <p className="text-slate-300 text-sm max-w-[280px] mb-8">
+            Alerting trusted responders in {countdownRemaining} seconds. Tap cancel immediately if accidental.
+          </p>
+          <button
+            onClick={handleCancelSOS}
+            className="w-full max-w-xs py-4 rounded-2xl bg-white text-[#0B1F33] font-extrabold text-base flex items-center justify-center gap-2 shadow-2xl active:scale-95 transition-transform min-h-[48px]"
+          >
+            <X className="w-5 h-5 text-rose-600" /> Cancel SOS
+          </button>
         </div>
-      </div>
-
-      <div className="mt-8 pt-4 border-t border-white/10 flex items-center justify-between text-xs text-slate-500">
-        <span>SafeCircle v1.0</span>
-        <button onClick={() => router.push('/history')} className="text-blue-400 hover:underline">
-          View Event Audit Log →
-        </button>
-      </div>
+      )}
 
       {/* Settings Bottom Sheet */}
       <BottomSheet isOpen={showSettings} onClose={() => setShowSettings(false)} title="Escalation & Grouping Settings">
         <div className="space-y-4 text-sm">
           <div>
-            <label className="text-xs text-slate-400 block mb-1">Escalation Window (seconds)</label>
+            <label className="text-xs text-slate-500 dark:text-slate-400 block mb-1">Escalation Window (seconds)</label>
             <input
               type="number"
               value={settings?.escalation_window_seconds || 30}
               onChange={(e) => setSettings(s => s ? { ...s, escalation_window_seconds: Number(e.target.value) } : null)}
-              className="w-full bg-[#0B1020] border border-white/10 rounded-xl p-3 text-white"
+              className="w-full bg-slate-100 dark:bg-[#0B1020] border border-slate-200 dark:border-white/10 rounded-xl p-3 text-white"
             />
           </div>
           <div>
-            <label className="text-xs text-slate-400 block mb-1">Incident Grouping Radius (meters)</label>
+            <label className="text-xs text-slate-500 dark:text-slate-400 block mb-1">Incident Grouping Radius (meters)</label>
             <input
               type="number"
               value={settings?.incident_radius_m || 150}
               onChange={(e) => setSettings(s => s ? { ...s, incident_radius_m: Number(e.target.value) } : null)}
-              className="w-full bg-[#0B1020] border border-white/10 rounded-xl p-3 text-white"
+              className="w-full bg-slate-100 dark:bg-[#0B1020] border border-slate-200 dark:border-white/10 rounded-xl p-3 text-white"
             />
           </div>
           <button
@@ -234,12 +318,14 @@ export default function UserHomePage() {
               setShowSettings(false);
               setToast('Settings updated successfully');
             }}
-            className="w-full py-3 rounded-xl bg-blue-600 text-white font-bold text-sm"
+            className="w-full py-3.5 rounded-xl bg-[#2563EB] text-white font-bold text-sm min-h-[48px]"
           >
             Save Settings
           </button>
         </div>
       </BottomSheet>
+
+      <BottomNav role="user" />
     </main>
   );
 }
