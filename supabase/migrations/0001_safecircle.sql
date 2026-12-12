@@ -180,7 +180,7 @@ BEGIN
   a := sin(delta_phi / 2) * sin(delta_phi / 2) +
        cos(phi1) * cos(phi2) *
        sin(delta_lambda / 2) * sin(delta_lambda / 2);
-  c := 2 * atan2(sqrt(a), sqrt(1 - a));
+  c := 2 * atan2(sqrt(a), sqrt(greatest(0, 1 - a)));
 
   RETURN r * c;
 END;
@@ -190,7 +190,7 @@ $$;
 CREATE OR REPLACE FUNCTION is_alert_owner(p_alert_id UUID)
 RETURNS BOOLEAN
 LANGUAGE plpgsql STABLE SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_owner_id UUID;
@@ -204,7 +204,7 @@ $$;
 CREATE OR REPLACE FUNCTION is_alert_recipient(p_alert_id UUID)
 RETURNS BOOLEAN
 LANGUAGE plpgsql STABLE SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
   RETURN EXISTS (
@@ -218,7 +218,7 @@ $$;
 CREATE OR REPLACE FUNCTION can_read_location(p_alert_id UUID)
 RETURNS BOOLEAN
 LANGUAGE plpgsql STABLE SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_alert alerts;
@@ -234,7 +234,7 @@ $$;
 CREATE OR REPLACE FUNCTION is_responder()
 RETURNS BOOLEAN
 LANGUAGE plpgsql STABLE SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
   RETURN EXISTS (
@@ -254,7 +254,7 @@ CREATE OR REPLACE FUNCTION create_alert(
   p_battery_pct INTEGER
 ) RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_user_id UUID := auth.uid();
@@ -308,6 +308,7 @@ BEGIN
     v_incident_window := 300;
   END IF;
 
+  PERFORM pg_advisory_xact_lock(hashtext('safecircle_incident_assignment'));
   -- Find matching incident
   FOR v_candidate IN
     SELECT DISTINCT a.incident_id, a.id as alert_id, a.triggered_at
@@ -326,6 +327,8 @@ BEGIN
     IF v_latest_pos.lat IS NOT NULL THEN
       -- Check distance
       IF haversine_m(p_lat, p_lng, v_latest_pos.lat, v_latest_pos.lng) <= v_incident_radius THEN
+        PERFORM 1 FROM incidents WHERE id = v_candidate.incident_id AND status = 'active' FOR UPDATE;
+        CONTINUE WHEN NOT FOUND;
         v_incident_id := v_candidate.incident_id;
         v_found_incident := true;
         EXIT;
@@ -397,7 +400,7 @@ GRANT EXECUTE ON FUNCTION create_alert TO authenticated;
 CREATE OR REPLACE FUNCTION process_escalations()
 RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_alert RECORD;
@@ -448,9 +451,6 @@ BEGIN
 END;
 $$;
 
--- Grant execute to authenticated for client-side backup calls
-GRANT EXECUTE ON FUNCTION process_escalations TO authenticated;
-
 -- Insert location update
 CREATE OR REPLACE FUNCTION insert_location_update(
   p_alert_id UUID,
@@ -459,7 +459,7 @@ CREATE OR REPLACE FUNCTION insert_location_update(
   p_battery_pct INTEGER
 ) RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_user_id UUID := auth.uid();
@@ -470,7 +470,7 @@ BEGIN
   END IF;
 
   -- Get alert and verify ownership
-  SELECT * INTO v_alert FROM alerts WHERE id = p_alert_id;
+  SELECT * INTO v_alert FROM alerts WHERE id = p_alert_id FOR UPDATE;
 
   IF v_alert.id IS NULL THEN
     RAISE EXCEPTION 'Alert not found';
@@ -507,7 +507,7 @@ CREATE OR REPLACE FUNCTION set_responder_status(
   p_status TEXT
 ) RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_responder_id UUID := auth.uid();
@@ -530,7 +530,7 @@ BEGIN
   END IF;
 
   -- Get alert
-  SELECT * INTO v_alert FROM alerts WHERE id = p_alert_id;
+  SELECT * INTO v_alert FROM alerts WHERE id = p_alert_id FOR UPDATE;
 
   IF v_alert.status != 'active' THEN
     RAISE EXCEPTION 'Alert is not active';
@@ -557,7 +557,7 @@ BEGIN
   END IF;
 
   -- Get user's latest position for simulated responder start
-  IF p_status = 'en_route' THEN
+  IF p_status = 'en_route' AND v_alert.sharing THEN
     SELECT lat, lng INTO v_user_latest
     FROM location_updates
     WHERE alert_id = p_alert_id
@@ -613,7 +613,7 @@ GRANT EXECUTE ON FUNCTION set_responder_status TO authenticated;
 CREATE OR REPLACE FUNCTION advance_responder_position(p_alert_id UUID)
 RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_responder_id UUID := auth.uid();
@@ -628,6 +628,10 @@ BEGIN
   IF v_responder_id IS NULL THEN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
+
+  PERFORM 1 FROM alerts WHERE id = p_alert_id AND sharing AND status = 'active'
+    AND is_alert_recipient(id) FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Location unavailable'; END IF;
 
   -- Get responder status
   SELECT * INTO v_status
@@ -688,7 +692,7 @@ GRANT EXECUTE ON FUNCTION advance_responder_position TO authenticated;
 CREATE OR REPLACE FUNCTION stop_sharing(p_alert_id UUID)
 RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_user_id UUID := auth.uid();
@@ -698,7 +702,7 @@ BEGIN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
 
-  SELECT * INTO v_alert FROM alerts WHERE id = p_alert_id;
+  SELECT * INTO v_alert FROM alerts WHERE id = p_alert_id FOR UPDATE;
 
   IF v_alert.id IS NULL THEN
     RAISE EXCEPTION 'Alert not found';
@@ -727,7 +731,7 @@ GRANT EXECUTE ON FUNCTION stop_sharing TO authenticated;
 CREATE OR REPLACE FUNCTION resolve_alert(p_alert_id UUID)
 RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_user_id UUID := auth.uid();
@@ -738,7 +742,7 @@ BEGIN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
 
-  SELECT * INTO v_alert FROM alerts WHERE id = p_alert_id;
+  SELECT * INTO v_alert FROM alerts WHERE id = p_alert_id FOR UPDATE;
 
   IF v_alert.id IS NULL THEN
     RAISE EXCEPTION 'Alert not found';
@@ -762,6 +766,7 @@ BEGIN
   INSERT INTO event_log (alert_id, incident_id, actor_id, event_type, message)
   VALUES (p_alert_id, v_alert.incident_id, v_user_id, 'alert_resolved', 'Alert resolved by user');
 
+  PERFORM 1 FROM incidents WHERE id = v_alert.incident_id FOR UPDATE;
   -- Check if all alerts in incident are resolved
   SELECT NOT EXISTS (
     SELECT 1 FROM alerts
@@ -786,7 +791,7 @@ GRANT EXECUTE ON FUNCTION resolve_alert TO authenticated;
 CREATE OR REPLACE FUNCTION get_incident_view(p_incident_id UUID)
 RETURNS JSON
 LANGUAGE plpgsql STABLE SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_caller_id UUID := auth.uid();
@@ -825,7 +830,7 @@ BEGIN
     WHERE alert_id = a.id
     ORDER BY created_at DESC
     LIMIT 1
-  ) lu ON true
+  ) lu ON (a.user_id = v_caller_id OR (a.sharing AND a.status = 'active'))
   WHERE a.incident_id = p_incident_id
     AND (a.user_id = v_caller_id OR EXISTS (
       SELECT 1 FROM alert_recipients ar
@@ -840,7 +845,7 @@ BEGIN
   FOR v_alert IN
     SELECT a.id as alert_id
     FROM alerts a
-    WHERE a.incident_id = p_incident_id
+    WHERE a.incident_id = p_incident_id AND (a.user_id = v_caller_id OR (a.sharing AND a.status = 'active'))
       AND (a.user_id = v_caller_id OR EXISTS (
         SELECT 1 FROM alert_recipients ar
         WHERE ar.alert_id = a.id AND ar.responder_id = v_caller_id
@@ -909,22 +914,22 @@ GRANT EXECUTE ON FUNCTION get_incident_view TO authenticated;
 CREATE OR REPLACE FUNCTION reset_demo()
 RETURNS JSON
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public, pg_temp
 AS $$
+DECLARE affected uuid[];
 BEGIN
-  DELETE FROM event_log;
-  DELETE FROM responder_status;
-  DELETE FROM location_updates;
-  DELETE FROM alert_recipients;
-  DELETE FROM notifications;
-  DELETE FROM alerts;
-  DELETE FROM incidents;
+  -- Only accounts marked by the server may participate in reset.
+  WITH removed AS (
+    DELETE FROM alerts a USING auth.users u
+    WHERE a.user_id = u.id AND u.raw_app_meta_data->>'safecircle_demo' = 'true'
+    RETURNING a.incident_id
+  ) SELECT array_agg(DISTINCT incident_id) INTO affected FROM removed;
+  DELETE FROM incidents i WHERE i.id = ANY(affected)
+    AND NOT EXISTS (SELECT FROM alerts a WHERE a.incident_id = i.id);
 
   RETURN json_build_object('success', true);
 END;
 $$;
-
--- Note: reset_demo deliberately has no GRANT - only service role can call it
 
 -- ============================================================================
 -- ROW LEVEL SECURITY
@@ -961,7 +966,7 @@ DROP POLICY IF EXISTS event_log_select ON event_log;
 
 -- Profiles: users see their own, responders visible to all for contact selection
 CREATE POLICY profiles_select ON profiles FOR SELECT
-  USING (id = auth.uid() OR role = 'responder');
+  USING (auth.uid() IS NOT NULL AND (id = auth.uid() OR role = 'responder'));
 
 CREATE POLICY profiles_update ON profiles FOR UPDATE
   USING (id = auth.uid());
@@ -971,7 +976,7 @@ CREATE POLICY trusted_contacts_select ON trusted_contacts FOR SELECT
   USING (user_id = auth.uid());
 
 CREATE POLICY trusted_contacts_insert ON trusted_contacts FOR INSERT
-  WITH CHECK (user_id = auth.uid());
+  WITH CHECK (user_id = auth.uid() AND EXISTS (SELECT 1 FROM profiles WHERE id = responder_id AND role = 'responder'));
 
 CREATE POLICY trusted_contacts_delete ON trusted_contacts FOR DELETE
   USING (user_id = auth.uid());
@@ -1031,7 +1036,7 @@ CREATE POLICY event_log_select ON event_log FOR SELECT
   USING (
     (alert_id IS NOT NULL AND is_alert_owner(alert_id)) OR
     (alert_id IS NOT NULL AND is_alert_recipient(alert_id)) OR
-    (incident_id IS NOT NULL AND EXISTS (
+    (alert_id IS NULL AND incident_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM alerts a
       WHERE a.incident_id = event_log.incident_id
         AND (a.user_id = auth.uid() OR is_alert_recipient(a.id))
@@ -1047,49 +1052,49 @@ DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE alerts;
 EXCEPTION
-  WHEN duplicate_object THEN NULL;
+  WHEN duplicate_object OR undefined_object THEN NULL;
 END $$;
 
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE alert_recipients;
 EXCEPTION
-  WHEN duplicate_object THEN NULL;
+  WHEN duplicate_object OR undefined_object THEN NULL;
 END $$;
 
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE location_updates;
 EXCEPTION
-  WHEN duplicate_object THEN NULL;
+  WHEN duplicate_object OR undefined_object THEN NULL;
 END $$;
 
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE responder_status;
 EXCEPTION
-  WHEN duplicate_object THEN NULL;
+  WHEN duplicate_object OR undefined_object THEN NULL;
 END $$;
 
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE notifications;
 EXCEPTION
-  WHEN duplicate_object THEN NULL;
+  WHEN duplicate_object OR undefined_object THEN NULL;
 END $$;
 
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE incidents;
 EXCEPTION
-  WHEN duplicate_object THEN NULL;
+  WHEN duplicate_object OR undefined_object THEN NULL;
 END $$;
 
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE event_log;
 EXCEPTION
-  WHEN duplicate_object THEN NULL;
+  WHEN duplicate_object OR undefined_object THEN NULL;
 END $$;
 
 -- Set replica identity for tables where revoked access must propagate
@@ -1118,7 +1123,7 @@ BEGIN
     PERFORM cron.schedule(
       'process-escalations',
       '5 seconds',
-      $$SELECT process_escalations()$$
+      'SELECT public.process_escalations()'
     );
     RAISE NOTICE 'pg_cron job scheduled successfully';
   EXCEPTION
@@ -1128,5 +1133,67 @@ BEGIN
       RAISE NOTICE 'pg_cron schedule failed: %. Escalations will rely on client-side calls or external cron.', SQLERRM;
   END;
 END $$;
+
+
+CREATE OR REPLACE FUNCTION public.backend_health() RETURNS json
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $health$
+DECLARE scheduled boolean := false;
+BEGIN
+  IF to_regclass('cron.job') IS NOT NULL THEN
+    SELECT EXISTS (SELECT FROM cron.job WHERE jobname = 'process-escalations' AND active)
+      INTO scheduled;
+  END IF;
+  RETURN json_build_object('schema_exists', to_regclass('public.profiles') IS NOT NULL
+      AND to_regclass('public.alerts') IS NOT NULL,
+    'escalations_function', to_regprocedure('public.process_escalations()') IS NOT NULL,
+    'pg_cron_scheduled', scheduled);
+END $health$;
+
+CREATE OR REPLACE FUNCTION public.provision_profile() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $profile$
+BEGIN
+  INSERT INTO profiles(id, name, role)
+  VALUES (NEW.id, coalesce(nullif(left(NEW.raw_user_meta_data->>'name', 100), ''), 'User'), 'user')
+  ON CONFLICT (id) DO NOTHING;
+  RETURN NEW;
+END $profile$;
+DROP TRIGGER IF EXISTS safecircle_profile ON auth.users;
+CREATE TRIGGER safecircle_profile AFTER INSERT ON auth.users
+  FOR EACH ROW EXECUTE FUNCTION public.provision_profile();
+
+CREATE OR REPLACE FUNCTION public.clear_simulation() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $clear$
+BEGIN
+  UPDATE responder_status SET simulated_lat = NULL, simulated_lng = NULL
+    WHERE alert_id = NEW.id;
+  RETURN NEW;
+END $clear$;
+DROP TRIGGER IF EXISTS clear_simulation ON alerts;
+CREATE TRIGGER clear_simulation AFTER UPDATE OF sharing, status ON alerts
+  FOR EACH ROW WHEN (NOT NEW.sharing OR NEW.status <> 'active')
+  EXECUTE FUNCTION public.clear_simulation();
+
+ALTER TABLE location_updates DROP CONSTRAINT IF EXISTS valid_coordinates;
+ALTER TABLE location_updates ADD CONSTRAINT valid_coordinates
+  CHECK (lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180) NOT VALID;
+
+REVOKE ALL ON profiles, trusted_contacts, alerts, alert_recipients, incidents,
+  location_updates, responder_status, settings, notifications, event_log FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON profiles, trusted_contacts, alerts, alert_recipients, incidents,
+  location_updates, responder_status, settings, notifications, event_log TO authenticated;
+GRANT ALL ON profiles, trusted_contacts, alerts, alert_recipients, incidents,
+  location_updates, responder_status, settings, notifications, event_log TO service_role;
+GRANT UPDATE(name, battery_pct, location_mode) ON profiles TO authenticated;
+GRANT INSERT(user_id, responder_id, tier), DELETE ON trusted_contacts TO authenticated;
+GRANT INSERT(user_id, escalation_window_seconds), UPDATE(escalation_window_seconds) ON settings TO authenticated;
+GRANT UPDATE(new_person_count) ON notifications TO authenticated;
+
+REVOKE EXECUTE ON FUNCTION reset_demo(), process_escalations(), backend_health(),
+  provision_profile(), clear_simulation() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION reset_demo(), process_escalations(), backend_health() TO service_role;
+REVOKE EXECUTE ON FUNCTION create_alert, insert_location_update, set_responder_status,
+  advance_responder_position, stop_sharing, resolve_alert, get_incident_view,
+  is_alert_owner, is_alert_recipient, can_read_location, is_responder FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION is_alert_owner, is_alert_recipient, can_read_location, is_responder TO authenticated;
 
 COMMIT;

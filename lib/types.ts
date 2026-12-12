@@ -8,7 +8,7 @@ export type IncidentStatus = 'active' | 'resolved';
 export type ResponderStatusType = 'acknowledged' | 'en_route' | 'resolved';
 export type AddedBy = 'initial' | 'escalation';
 
-export interface Profile {
+export type Profile = {
   id: string;
   name: string;
   role: UserRole;
@@ -18,7 +18,7 @@ export interface Profile {
   updated_at: string;
 }
 
-export interface TrustedContact {
+export type TrustedContact = {
   id: string;
   user_id: string;
   responder_id: string;
@@ -26,14 +26,14 @@ export interface TrustedContact {
   created_at: string;
 }
 
-export interface Incident {
+export type Incident = {
   id: string;
   status: IncidentStatus;
   created_at: string;
   resolved_at: string | null;
 }
 
-export interface Alert {
+export type Alert = {
   id: string;
   user_id: string;
   incident_id: string;
@@ -46,7 +46,7 @@ export interface Alert {
   created_at: string;
 }
 
-export interface AlertRecipient {
+export type AlertRecipient = {
   id: string;
   alert_id: string;
   responder_id: string;
@@ -55,7 +55,7 @@ export interface AlertRecipient {
   added_by: AddedBy;
 }
 
-export interface LocationUpdate {
+export type LocationUpdate = {
   id: string;
   alert_id: string;
   lat: number;
@@ -64,7 +64,7 @@ export interface LocationUpdate {
   created_at: string;
 }
 
-export interface ResponderStatus {
+export type ResponderStatus = {
   id: string;
   alert_id: string;
   responder_id: string;
@@ -75,7 +75,7 @@ export interface ResponderStatus {
   last_advanced_at: string | null;
 }
 
-export interface Notification {
+export type Notification = {
   id: string;
   responder_id: string;
   incident_id: string;
@@ -85,7 +85,7 @@ export interface Notification {
   updated_at: string;
 }
 
-export interface Settings {
+export type Settings = {
   id: string;
   user_id: string | null;
   escalation_window_seconds: number;
@@ -95,7 +95,7 @@ export interface Settings {
   updated_at: string;
 }
 
-export interface EventLog {
+export type EventLog = {
   id: string;
   alert_id: string | null;
   incident_id: string | null;
@@ -106,26 +106,26 @@ export interface EventLog {
 }
 
 // RPC function return types
-export interface CreateAlertResult {
+export type CreateAlertResult = {
   alert_id: string;
   incident_id: string;
   existing: boolean;
 }
 
-export interface ProcessEscalationsResult {
+export type ProcessEscalationsResult = {
   escalated_count: number;
 }
 
-export interface SuccessResult {
+export type SuccessResult = {
   success: boolean;
 }
 
-export interface SetResponderStatusResult {
+export type SetResponderStatusResult = {
   success: boolean;
   status: ResponderStatusType;
 }
 
-export interface IncidentViewAlert {
+export type IncidentViewAlert = {
   alert_id: string;
   user_id: string;
   status: AlertStatus;
@@ -137,7 +137,7 @@ export interface IncidentViewAlert {
   latest_time: string | null;
 }
 
-export interface IncidentViewResponder {
+export type IncidentViewResponder = {
   responder_id: string;
   responder_name: string;
   status: ResponderStatusType;
@@ -146,7 +146,7 @@ export interface IncidentViewResponder {
   updated_at: string;
 }
 
-export interface IncidentView {
+export type IncidentView = {
   incident_id: string;
   alerts: IncidentViewAlert[];
   responders: IncidentViewResponder[];
@@ -155,61 +155,76 @@ export interface IncidentView {
 }
 
 // Database schema type for Supabase client
-export interface Database {
+export type Database = {
   public: {
     Tables: {
       profiles: {
+        Relationships: [];
         Row: Profile;
         Insert: Omit<Profile, 'created_at' | 'updated_at'>;
         Update: Partial<Omit<Profile, 'id' | 'created_at' | 'updated_at'>>;
       };
       trusted_contacts: {
+        Relationships: [];
         Row: TrustedContact;
         Insert: Omit<TrustedContact, 'id' | 'created_at'>;
         Update: Partial<Omit<TrustedContact, 'id' | 'created_at'>>;
       };
       incidents: {
+        Relationships: [];
         Row: Incident;
         Insert: Omit<Incident, 'id' | 'created_at'>;
         Update: Partial<Omit<Incident, 'id' | 'created_at'>>;
       };
       alerts: {
+        Relationships: [];
         Row: Alert;
         Insert: Omit<Alert, 'id' | 'created_at'>;
         Update: Partial<Omit<Alert, 'id' | 'created_at'>>;
       };
       alert_recipients: {
+        Relationships: [];
         Row: AlertRecipient;
         Insert: Omit<AlertRecipient, 'id' | 'added_at'>;
         Update: Partial<Omit<AlertRecipient, 'id' | 'added_at'>>;
       };
       location_updates: {
+        Relationships: [];
         Row: LocationUpdate;
         Insert: Omit<LocationUpdate, 'id' | 'created_at'>;
         Update: Partial<Omit<LocationUpdate, 'id' | 'created_at'>>;
       };
       responder_status: {
+        Relationships: [];
         Row: ResponderStatus;
         Insert: Omit<ResponderStatus, 'id' | 'updated_at'>;
         Update: Partial<Omit<ResponderStatus, 'id' | 'updated_at'>>;
       };
       notifications: {
+        Relationships: [];
         Row: Notification;
         Insert: Omit<Notification, 'id' | 'created_at' | 'updated_at'>;
         Update: Partial<Omit<Notification, 'id' | 'created_at' | 'updated_at'>>;
       };
       settings: {
+        Relationships: [];
         Row: Settings;
         Insert: Omit<Settings, 'id' | 'created_at' | 'updated_at'>;
         Update: Partial<Omit<Settings, 'id' | 'created_at' | 'updated_at'>>;
       };
       event_log: {
+        Relationships: [];
         Row: EventLog;
         Insert: Omit<EventLog, 'id' | 'created_at'>;
         Update: Partial<Omit<EventLog, 'id' | 'created_at'>>;
       };
     };
+    Views: Record<never, never>;
     Functions: {
+      backend_health: {
+        Args: Record<string, never>;
+        Returns: { schema_exists: boolean; escalations_function: boolean; pg_cron_scheduled: boolean };
+      };
       create_alert: {
         Args: { p_lat: number; p_lng: number; p_battery_pct: number };
         Returns: CreateAlertResult;
