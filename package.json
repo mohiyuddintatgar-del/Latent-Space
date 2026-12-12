@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "check-live": "node scripts/check-live.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
